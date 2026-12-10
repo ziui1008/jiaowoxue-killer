@@ -275,6 +275,7 @@ JX_STEP('click') → sleep 700 → JX_STEP('ok') → sleep 900 → JX_STEP('ok')
 | 11 | 在**页面内**用 `setTimeout`/`await sleep` 做等待 | 后台标签页里 eval 永不返回，报 `RPC 超时 15000ms: cdp`，之后该页 eval 全废 | 等待放 Node 侧（CLI），页面内只做零等待 DOM 操作；或先把标签页弄成 `visible` |
 | 12 | Edge 窗口最小化/被完全遮挡 | `document.visibilityState==='hidden'`、`hasFocus` 却是 true；rAF 停止、组件不挂载、DOM 全空 | `Page.setWebLifecycleState('active')` + `Emulation.setFocusEmulationEnabled(true)`；再不行用 Win32 `ShowWindowAsync(hwnd, 9)` 恢复窗口，然后重载页面 |
 | 13 | 把 `JX_ANSWERS` 忘在页面里就换小节 | 新小节填的还是上一节的答案 | CLI 每次都重新注入；手搓 MCP 路径时先 `globalThis.JX_ANSWERS=null` |
+| 15 | 新建标签页直接打开 viewer 链接 | `visibility:visible`、接口 `items>0`，但 `.test-item`/`textarea` 全 0（白板页） | 从课程目录点进该小节；或在**已挂载**的标签页内切换小节（SPA 带上下文才渲染） |
 | 14 | 用 `innerText` 判断文本 | 整块 `display:none` 时返回空串，误判"页面是空的" | 用 `innerHTML`/`textContent` 判存在性，`innerText` 只用于可见文案 |
 
 ---

@@ -76,6 +76,9 @@ async function jxDoctor() {
   ok('submit', !!sub && getComputedStyle(sub).display !== 'none', sub ? 'visible' : 'missing');
   R.viewbox = vb ? getComputedStyle(vb).display : 'no-viewbox';
   if (nTest === 0) R.hints.push('页面未挂载：等 3s 重跑；仍为 0 说明这是课件页不是作业小节');
+  if (nTest === 0 && R.itemCount > 0 && !hidden) {
+    R.hints.push('接口有题但页面空白：新标签直达 viewer 时 SPA 常不渲染 → 从课程目录点进该小节，或在已挂载的标签页里切换小节');
+  }
   if (R.viewbox === 'none') R.hints.push('交卷抽屉未挂载：此时点交卷无反应，重新导航本小节');
 
   // ---- 与接口对齐：可作答题量 ----
