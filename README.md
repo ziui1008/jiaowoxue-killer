@@ -27,6 +27,20 @@
 
 自检覆盖：桥接可用性 → 登录态 / localStorage token → 当前小节归属（spu/training/group/project）→ `testpaper/info` 接口返回题目 → 页面关键选择器（`.test-item`、`.answer-sheet-submit`、`input.blank-input`）→ 交卷按钮可点性。
 
+## 本机验证记录（2026-12-10）
+
+以下结果来自真实登录态、真实小节，不是纸面说明：
+
+| 项目 | 结果 |
+|---|---|
+| `doctor.js` 在小节 `Unit3-Reading1`、`Unit3-Listening1` | `RESULT: PASS`（meta/token/api/dom/submit 全绿，接口返回 10 道题） |
+| `fill.js` 在 `Unit3-Listening1` 实跑 | 填空 `10/10`，首空写入 `credit`（`test_answer` 嵌套数组解析正确） |
+| 无参考答案题（`test_comment = open`） | 被识别并跳过，`ok=false` 提示人工原创，不会写入垃圾答案 |
+| `submit.js` | 已在 30+ 小节生产使用，交卷→读分→台账链路稳定 |
+| 已修正的坑 | `b/qbs/testpaper/info` 真实路径、卷子 group 取 `ag` 而非 `group_id`、eval 安全（无顶层 return）、单次 eval < 15s |
+
+> 注意：`edge_eval` 有 20s 硬超时；一旦超时，同一标签页后续调用会连续失败，需关闭该标签页重开。页面内 sleep 不要超过 7s。
+
 ## 目录
 
 | 文件 | 作用 |
