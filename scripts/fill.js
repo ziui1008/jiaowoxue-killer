@@ -24,15 +24,26 @@ async function fillSection() {
   if (!token) throw new Error('no token — 先跑 doctor.js');
 
   // ---------- 1. 取题与答案 ----------
-  const P = await fetch(api, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Bearer ' + token },
-    body: `book_id=${book}&group_id=${group}&company_id=${company}`,
-  }).then(x => x.json());
-
-  const items = [];
-  (P.data && P.data.folder || []).forEach(f => (f.small_item || []).forEach(x => items.push(x)));
-  if (!items.length) return { status: 'no-items', group, book, message: P.message || '' };
+  // 兼容两条路：① 页面内取数（需标签页可见，见 SKILL 坑表 #12）
+  //             ② 外部注入 globalThis.JX_ANSWERS = { items:[...] }（CLI 在 Node 侧取，后台标签页也能跑）
+  const inj = globalThis.JX_ANSWERS;
+  let items = [];
+  let src = 'page-fetch';
+  if (inj && Array.isArray(inj.items) && inj.items.length) {
+    items = inj.items;
+    src = 'injected';
+  } else {
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), 8000);
+    const P = await fetch(api, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Bearer ' + token },
+      body: `book_id=${book}&group_id=${group}&company_id=${company}`,
+      signal: ctl.signal,
+    }).then(x => x.json()).finally(() => clearTimeout(to));
+    (P.data && P.data.folder || []).forEach(f => (f.small_item || []).forEach(x => items.push(x)));
+    if (!items.length) return { status: 'no-items', group, book, source: src, message: P.message || '' };
+  }
 
   const byId = {};
   items.forEach(i => { byId[String(i.test_id)] = i; });
@@ -110,10 +121,14 @@ async function fillSection() {
   });
 
   // ---------- 5. 简答 textarea ----------
-  const tas = [...document.querySelectorAll('.test-item textarea')].filter(visible);
+  const taAll = [...document.querySelectorAll('.test-item textarea')];
+  // 折叠面板里的 textarea 不可见，但仍是有效输入框：优先可见的，退化为全部
+  let tas = taAll.filter(visible);
+  if (!tas.length && taAll.length) tas = taAll;
   let taFilled = 0; const taMiss = [];
+  let taPrefilled = 0;
   tas.forEach(el => {
-    if ((el.value || '').trim()) return;
+    if ((el.value || '').trim()) { taPrefilled++; taFilled++; return; }   // 已有人工作答，不覆盖
     // 用最近的可编辑项的 test_comment 作为答案（依次取还没用过的简答题）
     const item = items.find(it => +it.test_type === 6 && !it.__used && html2text(it.test_comment && it.test_comment.content));
     if (!item) { taMiss.push('no-comment'); return; }
@@ -132,8 +147,10 @@ async function fillSection() {
     mc: `${mcFilled}/${mcTotal}`,
     blank: `${blankFilled}/${blankTotal}`,
     textarea: `${taFilled}/${tas.length}`,
+    taTotal: tas.length,
+    taPrefilled,
     mcMiss, blankMiss, taMiss,
-    ok: (mcFilled === mcTotal) && (blankFilled === blankTotal) && taMiss.length === 0,
+    ok: (mcFilled === mcTotal) && (blankFilled === blankTotal) && (taFilled === tas.length) && taMiss.length === 0,
   };
   localStorage.setItem('JX_LAST', JSON.stringify(report));
   return report;

@@ -1,5 +1,5 @@
 {
-  "_comment": "复制为 config.json 后填你自己的值；页面内用 localStorage.setItem('JX_CFG', JSON.stringify(cfg)) 注入",
+  "_comment": "复制为 config.json 后填值；页面内也可用 localStorage.setItem('JX_CFG', JSON.stringify(cfg)) 注入。courseGroup 是课程组(目录用)，group 是卷子组(单节可不填，默认取 URL 的 ag)",
   "tokenKey": "<TOKEN_KEY>",
   "company": "136",
   "testpaperInfo": "https://mpf.readoor.cn/api/3.0/mp/v1/b/qbs/testpaper/info",
@@ -7,7 +7,8 @@
   "viewerBase": "https://sjtus.cn/<USER_PATH>/c/pc/viewer",
   "spu": "<SPU_GUID>",
   "training": "<TRAINING_ID>",
-  "group": "<GROUP_ID>",
+  "courseGroup": "<COURSE_GROUP_ID>",
+  "group": "",
   "project": "<PROJECT_ID>",
   "book": "<BOOK_ID>"
 }

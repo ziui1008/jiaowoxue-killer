@@ -8,23 +8,49 @@ description: 驱动用户已登录的 Edge 完成教材出版服务平台（交�
 技能目录：`%USERPROFILE%\.agents\skills\jiaowoxue-killer`（下称 `SKILL`）
 
 > 铁律：**先自检（第 0 节）→ 通过才动手**。没通过就停下修环境，绝不在半挂载页面上交卷。
+> 唯一必装依赖：**agent-edge-bridge**（https://github.com/ziui1008/agent-edge-bridge）。没有它，本技能一行都跑不动。
 
 ---
 
-## 0. 环境自检（每会话第一次，必须 PASS）
+## 0. 必装依赖 + 环境自检（每会话第一次，必须 PASS）
 
-**前置**：Edge 已登录该平台，且当前标签页是一个作业小节（URL 里含 `c/pc/viewer`）。
+### 0.1 必装：agent-edge-bridge
+
+| 项 | 值 |
+|---|---|
+| 仓库 | https://github.com/ziui1008/agent-edge-bridge |
+| 组成 | 本地桥 `bridge/bridge.mjs`（HTTP RPC `127.0.0.1:9224` + WS `9223`）+ MV3 扩展 `extension/` + 客户端 `bridge/client.mjs` + CLI `bridge/ctl.mjs` |
+| 安装 | `git clone https://github.com/ziui1008/agent-edge-bridge.git && cd agent-edge-bridge && npm start` |
+| 扩展 | Edge → `edge://extensions` → 开发者模式 → 加载已解压的扩展 → 选 `agent-edge-bridge/extension`（保持 Edge 窗口开启） |
+| 校验 | `node scripts/jx.mjs health` → 期望 `{"ok":true,"extensionConnected":true,...}` 且打印 `[PASS] agent-edge-bridge 就绪` |
+| 客户端探测顺序 | `$AE_BRIDGE_CLIENT` → `~/.agents/skills/edge-browser-control/runtime/bridge/client.mjs` → `~/agent-edge-bridge/bridge/client.mjs` |
+
+### 0.2 两条执行路径（同一套页面内脚本，二选一）
+
+| 路径 | 何时用 | 怎么用 |
+|---|---|---|
+| **A. MCP 工具**（推荐做单节交互/调试） | 会话里已挂 `edge_*` MCP 工具 | `edge_eval` 执行 `scripts/doctor.js`→`fill.js`→`submit.js` 的内容；页面内 `setTimeout` 需页面可见 |
+| **B. CLI**（推荐批量/无人值守） | 只要 Node + bridge | `node scripts/jx.mjs doctor\|fill\|submit\|run\|queue --tab <id> --config config.json` |
+
+CLI 的兼容性硬化（解决历史超时事故）：
+
+1. **取数搬到 Node 侧**：CLI 从页面只取 token，再在 Node 里请求 `testpaper/info`，把结果以 `globalThis.JX_ANSWERS` 注入页面 → 后台标签页（`hidden`）也能取到题与答案。
+2. **页面内零等待**：`submit.js` 提供 `JX_STEP('click'|'ok'|'read')` 三个无定时器动作，等待改在 Node 侧 `sleep` → 不受 Chrome 后台节流影响。
+3. **自动把页面抬到可见**：`ensureVisible()` = `tab.activate` → `Page.setWebLifecycleState('active')` → `Emulation.setFocusEmulationEnabled(true)` → Win32 `ShowWindowAsync(SW_RESTORE)` 恢复被最小化的 Edge 窗口。
+4. **干净退出**：CLI 结束前 `closeHttpPool()`，避免 node 退出时 libuv 断言（`UV_HANDLE_CLOSING`）。
+
+### 0.3 自检五项（PASS 才动手）
 
 ```text
-1) 用 edge_tabs list 确认目标标签页 id
-2) 用 edge_eval 执行 SKILL/scripts/doctor.js 的内容（返回 REPORT 对象）
-3) 检查五项：
-   [1] bridge        —— edge_eval 能返回（拿到 title 即通）
-   [2] login/token   —— localStorage 里存在 token_* 且可 JSON.parse 出 .token
-   [3] api           —— testpaper/info 返回 data.folder[].small_item[] 非空
-   [4] dom           —— 存在 .test-item 且 .answer-sheet-submit 可见
-   [5] meta          —— 能从 URL 取到 spu_guid / training_id / group_id / project_id / section_guid
-4) RESULT: PASS → 进入第 1 节；任一项 FAIL → 按 doctor 的 hint 修（见第 7 节排错表），不要继续
+1) 目标标签页 id：node scripts/jx.mjs tabs（或 edge_tabs list）
+2) 跑 doctor：node scripts/jx.mjs doctor --tab <id> --config config.json
+3) 五项全 true：
+   [1] bridge        —— health().ok && extensionConnected
+   [2] login/token   —— localStorage 有 token_* 且能 parse 出 .token（长度 ~700+）
+   [3] api           —— testpaper/info 的 data.folder[].small_item[] 非空（CLI 走 Node 侧同名检查）
+   [4] dom           —— `.test-item` 数量 > 0；有 `.answer-sheet-submit` 才能交卷
+   [5] meta          —— spu_guid / training_id / project_id / section_guid / ab / ag 齐全
+4) RESULT: PASS → 进入第 1 节；FAIL → 看 hints 与第 7 节排错表
 ```
 
 自检失败的常见形态与含义：
@@ -32,8 +58,9 @@ description: 驱动用户已登录的 Edge 完成教材出版服务平台（交�
 | FAIL 项 | 含义 | 处理 |
 |---|---|---|
 | `login/token` | 未登录或登录过期 | 人工在 Edge 里登录后重跑自检 |
-| `api` 返回空 | 该 group_id 不属于当前 book，或接口域名不对 | 用 `sections` 接口重新核对 book_id/group_id |
-| `dom` 无 `.test-item` | 页面还没挂载完（或不是测试小节） | 等 3s 重跑；仍是 0 说明这是课件页不是作业页 |
+| `api` 返回空 | `ag`/`ab` 不匹配，或该小节本就无题 | 用 `spu/sections` 接口核对；CLI 的 `nodeApi` 会给出 ag/ab/items |
+| `dom` 无 `.test-item` 且 `visibility:hidden` | Edge 窗口最小化/被遮挡，组件没挂载 | `tab.activate` + `Page.setWebLifecycleState('active')`；仍不行就恢复窗口 |
+| `dom` 无 `.test-item` 但 `visibility:visible` | 页面是课件页（无作业）或内容加载失败 | 重新导航该小节；确认 URL 里的 `ag` 有题 |
 | `meta` 缺字段 | 不是从 viewer 链接直达的页面 | 用带全参数的 viewer 链接重新打开 |
 
 ---
@@ -205,12 +232,20 @@ await S(1100);
 // 读分：先找「正确率」，没有则找「完成率」
 ```
 
-取分代码（**不要在字符串里写反斜杠正则**，多层转义会坏）：
+取分代码（旧写法 `replace(/[^0-9.]/g,'')` 会把附近的题号/时间一起吞进分数，实测拿到过 `0011` 这种脏值）：
 
 ```js
 const t = document.body.innerText;
 const at = t.indexOf('正确率') >= 0 ? t.indexOf('正确率') : t.indexOf('完成率');
-const score = at >= 0 ? t.slice(at, at + 12).replace(/[^0-9.]/g, '') : 'PENDING';
+const seg = at >= 0 ? t.slice(at, at + 24) : '';
+const m = seg.match(/(\d{1,3}(?:\.\d+)?)\s*%/);      // 只认紧跟的百分比
+const score = m ? m[1] : 'UNKNOWN';                     // UNKNOWN 一律不写台账
+```
+
+CLI 版把交卷拆成零等待步骤，等待在 Node 侧：
+
+```bash
+JX_STEP('click') → sleep 700 → JX_STEP('ok') → sleep 900 → JX_STEP('ok') → sleep 1300 → JX_STEP('read')
 ```
 
 三种判分形态，别搞错：
@@ -237,6 +272,10 @@ const score = at >= 0 ? t.slice(at, at + 12).replace(/[^0-9.]/g, '') : 'PENDING'
 | 8 | 重做覆盖高分 | 100% 被刷成 50% | 重做前先读当前分；只增不减 |
 | 9 | 队列索引手改 | 同一节被跑两次 | 让 `submit.js` 按 `ag` 匹配再自增，别手写索引 |
 | 10 | 以为所有题都能 100% | 有些节天花板 96.97% / 80% / 66.7% | 先算"可作答题数"，把上限写进报告 |
+| 11 | 在**页面内**用 `setTimeout`/`await sleep` 做等待 | 后台标签页里 eval 永不返回，报 `RPC 超时 15000ms: cdp`，之后该页 eval 全废 | 等待放 Node 侧（CLI），页面内只做零等待 DOM 操作；或先把标签页弄成 `visible` |
+| 12 | Edge 窗口最小化/被完全遮挡 | `document.visibilityState==='hidden'`、`hasFocus` 却是 true；rAF 停止、组件不挂载、DOM 全空 | `Page.setWebLifecycleState('active')` + `Emulation.setFocusEmulationEnabled(true)`；再不行用 Win32 `ShowWindowAsync(hwnd, 9)` 恢复窗口，然后重载页面 |
+| 13 | 把 `JX_ANSWERS` 忘在页面里就换小节 | 新小节填的还是上一节的答案 | CLI 每次都重新注入；手搓 MCP 路径时先 `globalThis.JX_ANSWERS=null` |
+| 14 | 用 `innerText` 判断文本 | 整块 `display:none` 时返回空串，误判"页面是空的" | 用 `innerHTML`/`textContent` 判存在性，`innerText` 只用于可见文案 |
 
 ---
 
@@ -258,6 +297,8 @@ const score = at >= 0 ? t.slice(at, at + 12).replace(/[^0-9.]/g, '') : 'PENDING'
 | 分数比预期低 | 判分页点开看"正确答案 / 你的答案" | 多半是索引基准或 `.is-checked` 判据问题 |
 | 填空没进去 | id 正则是否匹配 `blank-input-<id>-<idx>` | 是否用了 `el.value=` 而不是原生 setter |
 | 主观题丢分 | 是否写了 `open`/空串 | 是否需要 `test_comment` 解析（HTML `<p>`） |
+| CLI 报 `RPC 超时` | 标签页是否 `hidden`（窗口最小化/被遮挡） | 用 `doctor` 看 `visibility`；`ensureVisible` 是否生效 |
+| `dom` 全 0 但 `nodeApi.items>0` | 页面组件没挂载（不是没题） | 恢复窗口 + 重新导航；后台标签页不保证挂载 |
 
 ---
 

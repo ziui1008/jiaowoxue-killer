@@ -1,83 +1,98 @@
 /*
- * doctor.js —— 交我学平台作业环境自检（页面内执行）
- * 用法：在已登录、已打开任一作业小节(viewer)的标签页里 eval 本文件内容。
- * 返回：REPORT 对象，最后一行打印 RESULT: PASS / FAIL
- * 依赖：window.location、localStorage、fetch；不需要任何令牌硬编码。
+ * doctor.js —— 交我学平台作业环境自检（页面内执行，不阻塞、不超时）
+ *
+ * 用法（二选一）：
+ *   A) 本仓库 CLI：  node scripts/jx.mjs doctor --tab <id> --config config.json
+ *   B) 手工：把本文件内容 eval 进页面，再 `await JX_DOCTOR()`，读返回的 R
+ *
+ * 返回 R = { pass, checks[{n,pass,d}], hints[], meta, itemCount }
+ * 只读取、不写入、不交卷，可随时重复跑。
  */
-(async () => {
+async function jxDoctor() {
   const R = { checks: [], hints: [] };
-  const ok = (name, pass, detail) => R.checks.push({ name, pass: !!pass, detail });
+  const ok = (n, pass, d) => R.checks.push({ n, pass: !!pass, d: d || '' });
 
-  // ---------- [0] 取出运行时配置：优先 localStorage.JX_CFG，其次 URL 参数 ----------
   const q = new URLSearchParams(location.search);
   let cfg = {};
   try { cfg = JSON.parse(localStorage.getItem('JX_CFG') || '{}'); } catch (e) {}
+
   const meta = {
-    spu_guid:     cfg.spu      || q.get('spu_guid'),
-    training_id:  cfg.training || q.get('training_id'),
-    group_id:     cfg.group    || q.get('ag') || q.get('group_id'),
-    book_id:      cfg.book     || q.get('ab'),
-    project_id:   cfg.project  || q.get('project_id'),
-    section_guid: q.get('section_guid'),
+    spu: cfg.spu || q.get('spu_guid'),
+    training: cfg.training || q.get('training_id'),
+    group: cfg.group || q.get('ag') || q.get('group_id'),   // 卷子 group 是 ag
+    book: cfg.book || q.get('ab'),
+    project: cfg.project || q.get('project_id'),
+    section: q.get('section_guid'),
   };
   R.meta = meta;
   const missing = Object.keys(meta).filter(k => !meta[k]);
-  ok('meta', missing.length === 0, missing.length ? 'missing: ' + missing.join(',') : 'all present');
+  ok('meta', missing.length === 0, missing.length ? 'missing:' + missing.join(',') : 'ok');
 
-  // ---------- [1] 登录态 / token ----------
-  let tokenKey = cfg.tokenKey;
-  if (!tokenKey) {
-    tokenKey = Object.keys(localStorage).find(k => k.startsWith('token_'));
-  }
+  // ---- 登录态 ----
+  const tokenKey = cfg.tokenKey || Object.keys(localStorage).find(k => k.startsWith('token_'));
   let token = null;
-  if (tokenKey) {
-    try { token = (JSON.parse(localStorage.getItem(tokenKey)) || {}).token || null; } catch (e) {}
-  }
-  ok('login/token', !!token, tokenKey ? 'key=' + tokenKey + ' token=' + (token ? token.slice(0, 4) + '…' : 'null') : 'no token_* key in localStorage');
-  if (!token) R.hints.push('未登录或登录态过期：人工在 Edge 里登录后重跑自检');
+  if (tokenKey) { try { token = (JSON.parse(localStorage.getItem(tokenKey)) || {}).token || null; } catch (e) {} }
+  ok('login/token', !!token, token ? 'len=' + token.length : 'no token_* key');
+  if (!token) { R.hints.push('未登录/过期：人工在浏览器里登录后重跑'); R.pass = false; return finish(); }
 
-  // ---------- [2] 接口：testpaper/info ----------
+  // ---- 可见性（hidden 标签页会被 Chrome 深度节流：页面内 setTimeout 可能永不触发）----
+  R.visibility = document.visibilityState;
+  const hidden = document.visibilityState === 'hidden';
+  if (hidden) ok('visibility', false, 'hidden — 定时器被节流；CLI 会先 focus，或把标签页切到前台');
+
+  // ---- 取题接口 ----
   const api = cfg.testpaperInfo || 'https://mpf.readoor.cn/api/3.0/mp/v1/b/qbs/testpaper/info';
-  const company = cfg.company || '136';
   let items = [];
-  try {
+  if (hidden) {
+    ok('api', true, 'skipped(hidden)：改由 CLI 在 Node 侧校验接口');
+  } else try {
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), 8000);          // 页面内也要有超时，避免整段 eval 被杀
     const r = await fetch(api, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Bearer ' + token },
-      body: `book_id=${meta.book_id}&group_id=${meta.group_id}&company_id=${company}`,
-    }).then(x => x.json());
+      body: `book_id=${meta.book}&group_id=${meta.group}&company_id=${cfg.company || '136'}`,
+      signal: ctl.signal,
+    }).then(x => x.json()).finally(() => clearTimeout(to));
     (r.data && r.data.folder || []).forEach(f => (f.small_item || []).forEach(x => items.push(x)));
-    ok('api', items.length > 0, 'items=' + items.length + (r.message ? ' msg=' + r.message : ''));
-    if (!items.length) R.hints.push('接口无题目：核对 book_id/group_id 与接口域名；也可能该 group 不属于当前 book');
+    const name = (r.data && r.data.info || {}).group_name || '';
+    ok('api', items.length > 0, `items=${items.length} name=${name}`);
+    if (!items.length) R.hints.push('接口空：核对 book_id/group_id（group 用 ag），或 token 失效');
   } catch (e) {
-    ok('api', false, 'fetch error: ' + e.message);
-    R.hints.push('接口请求失败：检查网络/代理，或 token 已失效');
+    ok('api', false, e.message);
+    R.hints.push('接口异常：检查网络/代理');
   }
   R.itemCount = items.length;
-  R.items = items.map(it => ({
-    id: it.test_id, type: it.test_type,
-    opts: Object.keys(it.test_option || {}).length,
-    ans: Array.isArray(it.test_answer) ? it.test_answer : [],
-    hasComment: !!(it.test_comment && String(it.test_comment.content || '').trim()),
-  }));
+  R.types = [...new Set(items.map(i => i.test_type))];
 
-  // ---------- [3] DOM：关键节点 ----------
+  // ---- DOM ----
   const nTest = document.querySelectorAll('.test-item').length;
-  const sub = document.querySelector('.answer-sheet-submit');
-  const viewbox = document.querySelector('.answer-sheet-viewbox');
-  const nRadio = document.querySelectorAll('.el-radio').length;
   const nBlank = document.querySelectorAll('input.blank-input').length;
+  const nRadioG = document.querySelectorAll('.test-item .el-radio-group').length;
   const nTa = document.querySelectorAll('.test-item textarea').length;
-  ok('dom', nTest > 0, `test-item=${nTest} radio=${nRadio} blank=${nBlank} textarea=${nTa}`);
+  const sub = document.querySelector('.answer-sheet-submit');
+  const vb = document.querySelector('.answer-sheet-viewbox');
+  ok('dom', nTest > 0, `test-item=${nTest} blank=${nBlank} radioGroup=${nRadioG} textarea=${nTa}`);
   ok('submit', !!sub && getComputedStyle(sub).display !== 'none', sub ? 'visible' : 'missing');
-  if (viewbox) R.viewboxDisplay = getComputedStyle(viewbox).display;
-  if (nTest === 0) R.hints.push('页面未挂载：等 3s 重跑；仍为 0 说明这是课件页而非作业小节');
+  R.viewbox = vb ? getComputedStyle(vb).display : 'no-viewbox';
+  if (nTest === 0) R.hints.push('页面未挂载：等 3s 重跑；仍为 0 说明这是课件页不是作业小节');
+  if (R.viewbox === 'none') R.hints.push('交卷抽屉未挂载：此时点交卷无反应，重新导航本小节');
 
-  // ---------- [4] 汇总 ----------
-  R.pass = R.checks.every(c => c.pass) && (!viewbox || getComputedStyle(viewbox).display !== 'none');
-  R.result = R.pass ? 'RESULT: PASS' : 'RESULT: FAIL';
-  if (!R.pass && !R.hints.length) R.hints.push('逐项看 checks 中 pass=false 的项');
-  console.log(JSON.stringify(R.checks));
-  console.log(R.hints.join(' | '));
-  return R.result + ' — ' + R.checks.map(c => `${c.name}:${c.pass ? 'ok' : 'FAIL'}`).join(' ');
-})();
+  // ---- 与接口对齐：可作答题量 ----
+  R.coverage = {
+    blanks: `${nBlank}`,
+    radioGroups: `${nRadioG}`,
+    textareas: `${nTa}`,
+    apiItems: items.length,
+  };
+
+  return finish();
+
+  function finish() {
+    R.pass = R.checks.every(c => c.pass);
+    R.result = R.pass ? 'PASS' : 'FAIL';
+    return R;
+  }
+}
+globalThis.JX_DOCTOR = jxDoctor;
+'JX_DOCTOR ready';   // eval 安全：不要写顶层 return
