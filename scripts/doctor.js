@@ -15,7 +15,7 @@
   const meta = {
     spu_guid:     cfg.spu      || q.get('spu_guid'),
     training_id:  cfg.training || q.get('training_id'),
-    group_id:     cfg.group    || q.get('group_id') || q.get('ag'),
+    group_id:     cfg.group    || q.get('ag') || q.get('group_id'),
     book_id:      cfg.book     || q.get('ab'),
     project_id:   cfg.project  || q.get('project_id'),
     section_guid: q.get('section_guid'),
@@ -37,11 +37,11 @@
   if (!token) R.hints.push('未登录或登录态过期：人工在 Edge 里登录后重跑自检');
 
   // ---------- [2] 接口：testpaper/info ----------
-  const api = cfg.testpaperApi || 'https://mpf.readoor.cn/api/3.0/mp/v1/b/qbs';
+  const api = cfg.testpaperInfo || 'https://mpf.readoor.cn/api/3.0/mp/v1/b/qbs/testpaper/info';
   const company = cfg.company || '136';
   let items = [];
   try {
-    const r = await fetch(api + '/info', {
+    const r = await fetch(api, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Bearer ' + token },
       body: `book_id=${meta.book_id}&group_id=${meta.group_id}&company_id=${company}`,

@@ -8,7 +8,7 @@ async function submitSection() {
   const Q = new URLSearchParams(location.search);
   let cfg = {};
   try { cfg = JSON.parse(localStorage.getItem('JX_CFG') || '{}'); } catch (e) {}
-  const group = cfg.group || Q.get('group_id') || Q.get('ag');
+  const group = cfg.group || Q.get('ag') || Q.get('group_id');
 
   const btn = document.querySelector('.answer-sheet-submit');
   if (!btn) return { status: 'no-submit-button' };

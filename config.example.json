@@ -2,7 +2,7 @@
   "_comment": "复制为 config.json 后填你自己的值；页面内用 localStorage.setItem('JX_CFG', JSON.stringify(cfg)) 注入",
   "tokenKey": "<TOKEN_KEY>",
   "company": "136",
-  "testpaperApi": "https://mpf.readoor.cn/api/3.0/mp/v1/b/qbs",
+  "testpaperInfo": "https://mpf.readoor.cn/api/3.0/mp/v1/b/qbs/testpaper/info",
   "sectionsApi": "https://api3.readoor.cn/api/3.1/app/v2/dms/spu/sections",
   "viewerBase": "https://sjtus.cn/<USER_PATH>/c/pc/viewer",
   "spu": "<SPU_GUID>",

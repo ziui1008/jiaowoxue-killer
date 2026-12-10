@@ -120,21 +120,44 @@ const items = [];
 
 ## 3. 填充规则（fill.js 的做法，逐条都对过判分页）
 
-### 3.1 单选：答案是数字或字母，索引基准不同
+### 3.0 接口真实结构（2026-12 实测，别再猜）
+
+`POST https://mpf.readoor.cn/api/3.0/mp/v1/b/qbs/testpaper/info`
+`book_id=<ab>&group_id=<ag>&company_id=136`，Header `Authorization: Bearer <token>`
+
+| test_type | 用途 | test_option | test_answer 形态 |
+|---|---|---|---|
+| 1 / 2 | 单选 / 多选 | `{"1":"…","2":"…","3":"…","4":"…"}` | `["2"]` —— **字符串数字 = 选项 key，不是字母** |
+| 3 | 材料/说明块 | `{}` | 空白 |
+| 5 | 多空填空 / 匹配 | `{}` | `[["O"],["E"],["I"]…]` —— 每个空一个数组 |
+| 6 | 简答 / 讨论 | `{}` | `[[""]]`（空）→ **答案在 `test_comment.content` 的 HTML 里** |
+
+结论：**选择题按 "1..4" 的 key 取位置**（`Object.keys(test_option).indexOf(ans)`），
+**填空按 `test_answer[i][0]` 取**，**简答按 `test_comment` 取**。三者混用会全错。
 
 ```js
 const idxOf = (item, ans) => {
-  const keys = Object.keys(item.test_option || {});       // 有时候 key 就是 '0','1','2'… 或 'A','B'…
+  const keys = Object.keys(item.test_option || {});
   const s = String(ans);
-  const pos = keys.indexOf(s);                            // 1) key 命中：直接用位置
+  const pos = keys.indexOf(s);                       // "2" → 1
   if (pos >= 0) return pos;
-  const n = keys.length;
-  if (/^\d+$/.test(s)) { const v = +s; return (v >= 1 && v <= n) ? v - 1 : v; }  // 2) 纯数字是 1-based
-  return s.toUpperCase().charCodeAt(0) - 65;              // 3) 字母 A=0
+  if (/^\d+$/.test(s)) { const v = +s; return (v >= 1 && v <= keys.length) ? v - 1 : v; }
+  return s.toUpperCase().charCodeAt(0) - 65;         // "C" → 2
+};
+const answerForBlank = (item, i) => {
+  const a = item.test_answer;
+  if (Array.isArray(a) && a[i] !== undefined) {
+    const v = a[i];
+    if (Array.isArray(v)) return String(v[0] ?? '').trim();
+    if (String(v).trim()) return String(v).trim();
+  }
+  return '';                                          // 空 → 答案在 test_comment，或该题无输入控件
 };
 ```
 
-- 实测同一个平台两种混用：有的节 `test_answer: ["3"]` 表示**第 3 个选项**（1-based），有的节是 `["C"]`。
+### 3.1 单选：答案是数字或字母，索引基准不同
+
+- 本平台以 **1-based 数字 key** 为主；少数卷子是字母。两种都由 `idxOf` 覆盖。
 - **判据不是 `input.checked`**：Vue 重渲染后旧节点会被丢弃，永远读 0。判据是 `group.querySelector('.is-checked')`。
 - 点击用 `label.el-radio.click()`，再补一次 `.el-radio__inner.click()` 兜底；每次重新 `querySelectorAll('.el-radio-group')` 取活节点。
 
@@ -158,7 +181,7 @@ const setV = (el, v, C) => {
 
 ### 3.3 主观题 / 讨论题
 
-- `test_comment.content` 是 HTML，抽 `<p>` 文本拼成一段即可当参考答案写进去。
+- `test_comment.content` 是 HTML，抽 `<p>` 文本拼成一段即可当参考答案写进去（简答题就靠这个字段）。
 - **`test_comment` 内容是 `open` 或空**：说明这题没有标准答案，必须人工原创，绝对不能把 `open` 写进答题框（判分页会把它当"未作答/乱答"，老师端也看得见）。
 - 讨论题（Discuessing Strategy）：按题干写 3–5 句、80–150 词、有立场有例子。
 
