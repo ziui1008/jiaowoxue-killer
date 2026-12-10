@@ -63,4 +63,4 @@ async function submitSection() {
   return out;
 }
 globalThis.JX_SUBMIT = submitSection;
-return 'JX_SUBMIT ready';
+'JX_SUBMIT ready';  // eval 安全：不要写顶层 return

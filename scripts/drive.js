@@ -59,4 +59,4 @@ const JX = (() => {
   return { NEXT, RUN, LEDGER: () => J('JX_SCORES') || {} };
 })();
 globalThis.JX = JX;
-return 'JX ready: NEXT / RUN / LEDGER';
+'JX ready: NEXT / RUN / LEDGER';  // eval 安全

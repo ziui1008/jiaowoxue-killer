@@ -139,4 +139,4 @@ async function fillSection() {
   return report;
 }
 globalThis.JX_FILL = fillSection;
-return 'JX_FILL ready';
+'JX_FILL ready';   // eval 安全：不要写顶层 return
