@@ -26,16 +26,17 @@ function jxReadScore(output) {
   let kind = 'unknown', score = null;
   const iCorrect = t.indexOf('正确率');
   const iFinish = t.indexOf('完成率');
-  const iAi = t.indexOf('待Ai评分') >= 0 ? t.indexOf('待Ai评分') : t.indexOf('AI评分中');
-  // 只认「标签后紧跟的百分比」，避免把附近别的数字（题号/时间）当成分数
+  const aiMatch = t.match(/待\s*AI\s*评分|AI\s*评分中/i);
+  // 兼容「标签后」与「数字在上、标签在下（标签前）」两种排版
   const pick = (i) => {
-    const seg = t.slice(i, i + 24);
-    const pct = seg.match(/(\d{1,3}(?:\.\d+)?)\s*%/);   // 只认百分比，别把题号/时间当分
-    return pct ? pct[1] : 'UNKNOWN';
+    const after = t.slice(i, i + 24).match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+    if (after) return after[1];
+    const before = t.slice(Math.max(0, i - 16), i).match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+    return before ? before[1] : 'UNKNOWN';
   };
   if (iCorrect >= 0) { kind = '正确率'; score = pick(iCorrect); }
   else if (iFinish >= 0) { kind = '完成率'; score = pick(iFinish); }
-  else if (iAi >= 0) { kind = '待AI评分'; score = 'PENDING'; }
+  else if (aiMatch) { kind = '待AI评分'; score = 'PENDING'; }
   else { kind = 'no-score'; score = 'UNKNOWN'; }
 
   let ledger = {};
@@ -61,12 +62,14 @@ function jxStep(phase) {
   const btn = document.querySelector('.answer-sheet-submit');
   if (phase === 'click') {
     if (!btn) return { status: 'no-submit-button' };
-    const viewbox = document.querySelector('.answer-sheet-viewbox');
-    if (viewbox && getComputedStyle(viewbox).display === 'none') {
-      return { status: 'not-mounted', hint: '组件未挂载：等 3s 重跑，或重新导航本小节' };
+    const btnVisible = btn.getClientRects().length > 0 && getComputedStyle(btn).display !== 'none';
+    if (!btnVisible) {
+      return { status: 'not-mounted', hint: '交卷按钮不可见：等 3s 重跑，或重新导航本小节' };
     }
+    const viewbox = document.querySelector('.answer-sheet-viewbox');
+    const viewboxHidden = !!(viewbox && getComputedStyle(viewbox).display === 'none');
     btn.click();
-    return { status: 'clicked' };
+    return { status: 'clicked', viewboxHidden };
   }
   if (phase === 'ok') return { status: 'ok-click', clicked: jxClickOk() };
   if (phase === 'read') return jxReadScore(null);

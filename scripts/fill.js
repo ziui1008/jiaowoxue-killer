@@ -111,13 +111,17 @@ async function fillSection() {
   });
 
   // ---------- 4. 填空（id 携带 test_id 与空位序号） ----------
-  let blankFilled = 0, blankTotal = 0; const blankMiss = [];
+  let blankFilled = 0, blankTotal = 0; const blankMiss = []; const blankExpected = [];
   [...document.querySelectorAll('input.blank-input')].forEach(el => {
     const m = /blank-input-(\d+)-(\d+)/.exec(el.id || '');
     if (!m) return;
     blankTotal++;
     const val = answerForBlank(byId[m[1]], +m[2]);
-    if (val) { setV(el, val); blankFilled++; } else blankMiss.push(m[1] + '#' + m[2]);
+    if (val) {
+      setV(el, val);
+      blankFilled++;
+      blankExpected.push({ el, key: m[1] + '#' + m[2], val });
+    } else blankMiss.push(m[1] + '#' + m[2]);
   });
 
   // ---------- 5. 简答 textarea ----------
@@ -139,18 +143,25 @@ async function fillSection() {
     taFilled++;
   });
 
-  await S(250);   // 让 Vue 完成一次重渲染
+  await S(350);   // 让 Vue 完成一次重渲染并落定 change
 
+  // 回读校验：防止写入残留/未绑定框后静默丢值
+  const blankReadbackMiss = [];
+  blankExpected.forEach(({ el, key, val }) => {
+    if (String(el.value || '').trim() !== String(val).trim()) blankReadbackMiss.push(key);
+  });
+
+  const hasInputs = (mcTotal + blankTotal + tas.length) > 0;
   const report = {
-    status: 'done',
+    status: hasInputs ? 'done' : 'empty-dom',
     group, spu, training,
     mc: `${mcFilled}/${mcTotal}`,
     blank: `${blankFilled}/${blankTotal}`,
     textarea: `${taFilled}/${tas.length}`,
     taTotal: tas.length,
     taPrefilled,
-    mcMiss, blankMiss, taMiss,
-    ok: (mcFilled === mcTotal) && (blankFilled === blankTotal) && (taFilled === tas.length) && taMiss.length === 0,
+    mcMiss, blankMiss, blankReadbackMiss, taMiss,
+    ok: hasInputs && (mcFilled === mcTotal) && (blankFilled === blankTotal) && blankReadbackMiss.length === 0 && (taFilled === tas.length) && taMiss.length === 0,
   };
   localStorage.setItem('JX_LAST', JSON.stringify(report));
   return report;

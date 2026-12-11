@@ -72,14 +72,19 @@ async function jxDoctor() {
   const nTa = document.querySelectorAll('.test-item textarea').length;
   const sub = document.querySelector('.answer-sheet-submit');
   const vb = document.querySelector('.answer-sheet-viewbox');
+  const subVisible = !!sub && sub.getClientRects().length > 0 && getComputedStyle(sub).display !== 'none';
   ok('dom', nTest > 0, `test-item=${nTest} blank=${nBlank} radioGroup=${nRadioG} textarea=${nTa}`);
-  ok('submit', !!sub && getComputedStyle(sub).display !== 'none', sub ? 'visible' : 'missing');
+  ok('submit', subVisible, subVisible ? 'visible' : (sub ? 'hidden' : 'missing'));
   R.viewbox = vb ? getComputedStyle(vb).display : 'no-viewbox';
   if (nTest === 0) R.hints.push('页面未挂载：等 3s 重跑；仍为 0 说明这是课件页不是作业小节');
   if (nTest === 0 && R.itemCount > 0 && !hidden) {
     R.hints.push('接口有题但页面空白：新标签直达 viewer 时 SPA 常不渲染 → 从课程目录点进该小节，或在已挂载的标签页里切换小节');
   }
-  if (R.viewbox === 'none') R.hints.push('交卷抽屉未挂载：此时点交卷无反应，重新导航本小节');
+  if (R.viewbox === 'none') {
+    R.hints.push(subVisible
+      ? '交卷抽屉处于复盘/折叠态（display:none），但交卷按钮可见仍可点击'
+      : '交卷抽屉未挂载且交卷按钮不可用：重新导航本小节');
+  }
 
   // ---- 与接口对齐：可作答题量 ----
   R.coverage = {

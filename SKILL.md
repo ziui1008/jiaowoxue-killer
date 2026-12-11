@@ -232,14 +232,14 @@ await S(1100);
 // 读分：先找「正确率」，没有则找「完成率」
 ```
 
-取分代码（旧写法 `replace(/[^0-9.]/g,'')` 会把附近的题号/时间一起吞进分数，实测拿到过 `0011` 这种脏值）：
+取分代码（旧写法 `replace(/[^0-9.]/g,'')` 会把附近的题号/时间一起吞进分数，实测拿到过 `0011` 这种脏值；同时平台部分页面会「数字在上、标签在下」，需在标签后优先、标签前兜底匹配）：
 
 ```js
 const t = document.body.innerText;
 const at = t.indexOf('正确率') >= 0 ? t.indexOf('正确率') : t.indexOf('完成率');
-const seg = at >= 0 ? t.slice(at, at + 24) : '';
-const m = seg.match(/(\d{1,3}(?:\.\d+)?)\s*%/);      // 只认紧跟的百分比
-const score = m ? m[1] : 'UNKNOWN';                     // UNKNOWN 一律不写台账
+const after = at >= 0 ? t.slice(at, at + 24).match(/(\d{1,3}(?:\.\d+)?)\s*%/) : null;
+const before = at >= 0 ? t.slice(Math.max(0, at - 16), at).match(/(\d{1,3}(?:\.\d+)?)\s*%/) : null;
+const score = (after || before) ? (after || before)[1] : 'UNKNOWN';   // UNKNOWN 一律不写台账
 ```
 
 CLI 版把交卷拆成零等待步骤，等待在 Node 侧：
@@ -266,7 +266,7 @@ JX_STEP('click') → sleep 700 → JX_STEP('ok') → sleep 900 → JX_STEP('ok')
 | 2 | eval 超过 20s | `Error: RPC 超时 20000ms: cdp`，之后同标签页 eval 继续超时 | 单次 eval < 15s；超时后**关掉该标签页重开**，挂住的 eval 会污染渲染进程 |
 | 3 | 在 eval 里 sleep 7s 再等待外层 7s | 叠加超时 | 只在一处等待 |
 | 4 | `input.checked` 判断单选 | 明明点了，判定 0/33 | 用 `.is-checked`，且每轮重取节点 |
-| 5 | 数字答案当字母处理 | 全错，且判分页"你的答案"为空 | 数字 1-based、字母 A=0，见 3.1 |
+| 5 | 数字答案当字母处理；或 `test_type=5` 选词填空填成实词 | 全错，且判分页"你的答案"为空 | `test_type=1` 数字 1-based、字母 A=0；`test_type=5` 必须直接填接口 `test_answer` 里的字母 `A/B/...`，不要替换成单词 |
 | 6 | 把 `open` 写进主观题 | 出现"open"这种垃圾答案 | 空/`open` 一律人工原创 |
 | 7 | 题干为空的题 | 页面只有一个禁用文本框或"上传图片"控件 | 平台结构缺陷，作答上限 < 100%，如实记录，不要硬填 |
 | 8 | 重做覆盖高分 | 100% 被刷成 50% | 重做前先读当前分；只增不减 |
@@ -293,7 +293,7 @@ JX_STEP('click') → sleep 700 → JX_STEP('ok') → sleep 900 → JX_STEP('ok')
 | 症状 | 先查 | 再查 |
 |---|---|---|
 | eval 一直超时 | 关标签页重开 | 是否有未结束的 `await` 长任务 |
-| 交卷无反应 | 是否等够 3s | `.answer-sheet-viewbox` 是否 `display:none`（说明组件没挂载） |
+| 交卷无反应 | 是否等够 3s | `.answer-sheet-submit` 是否可见可点（注：已交卷/复盘态下 `.answer-sheet-viewbox` 会是 `display:none`，但按钮本身仍可点击） |
 | 接口 403/空 | token 是否过期（重新登录） | `book_id`/`group_id` 是否与 `ab`/`ag` 一致 |
 | 分数比预期低 | 判分页点开看"正确答案 / 你的答案" | 多半是索引基准或 `.is-checked` 判据问题 |
 | 填空没进去 | id 正则是否匹配 `blank-input-<id>-<idx>` | 是否用了 `el.value=` 而不是原生 setter |

@@ -23,6 +23,8 @@
 git clone https://github.com/ziui1008/agent-edge-bridge.git
 cd agent-edge-bridge && npm start          # 起桥：HTTP 9224 / WS 9223（保持窗口开着）
 # Edge → edge://extensions → 开发者模式 → 加载已解压的扩展 → 选 agent-edge-bridge/extension
+# 升级 bridge 版本后：先停旧桥进程再重启，并在 edge://extensions 点击扩展上的「重新加载 🔄」；
+# 若自写脚本调 v1.6.0 的 client.shot()，注意其返回 { buf: Buffer, ... }，需自行 fs.writeFileSync 落盘。
 ```
 
 校验（本仓库自带，一条命令）:

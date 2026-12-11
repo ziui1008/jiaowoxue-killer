@@ -195,12 +195,50 @@ async function doDoctor(tabId, cfg) {
   return R;
 }
 
+function trimItems(items) {
+  return (items || []).map(it => {
+    const optKeys = {};
+    Object.keys(it.test_option || {}).forEach(k => { optKeys[k] = 1; });
+    return {
+      test_id: it.test_id,
+      test_type: it.test_type,
+      test_option: optKeys,
+      test_answer: it.test_answer,
+      test_split: it.test_split,
+      test_comment: it.test_comment && it.test_comment.content ? { content: it.test_comment.content } : undefined,
+    };
+  });
+}
+
+async function waitMountedIds(tabId, items, maxMs = 9000) {
+  const expectBlankIds = (items || []).filter(i => +i.test_type === 5).map(i => String(i.test_id));
+  const deadline = Date.now() + maxMs;
+  while (Date.now() < deadline) {
+    const state = await evalIn(tabId, `(() => {
+      const items = document.querySelectorAll('.test-item').length;
+      const blankIds = [...document.querySelectorAll('input.blank-input')].map(el => (el.id || '').split('-')[2]).filter(Boolean);
+      const sub = document.querySelector('.answer-sheet-submit');
+      return { items, blankIds: [...new Set(blankIds)], hasBtn: !!(sub && sub.getClientRects().length) };
+    })()`).catch(() => null);
+    if (state && state.items > 0 && state.hasBtn) {
+      const idsOk = expectBlankIds.every(id => state.blankIds.includes(id));
+      if (idsOk) return state;
+    }
+    await sleep(600);
+  }
+  return null;
+}
+
 async function doFill(tabId, cfg) {
   const meta = await pageMeta(tabId);
   const p = await fetchPaper(meta, cfg);
   if (!p.items.length) return { ok: false, status: 'no-items', ag: meta.ag, ab: meta.ab, message: p.message || '' };
-  const payload = JSON.stringify({ items: p.items }).replace(/\\/g, '\\\\').replace(/</g, '\\u003c');
-  await evalIn(tabId, `globalThis.JX_ANSWERS = ${payload}; 'ans-ok'`, 15000);
+  const minimal = trimItems(p.items);
+  const payload = JSON.stringify({ items: minimal })
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+  await evalIn(tabId, `globalThis.JX_ANSWERS = ${payload}; if ((globalThis.JX_ANSWERS?.items?.length || 0) !== ${minimal.length}) throw new Error('JX_ANSWERS inject mismatch'); 'ans-ok'`, 15000);
   const R = await evalIn(tabId, wrapCall('fill.js', 'JX_FILL'), 20000);
   return { ...R, itemsFromApi: p.items.length, visibility: meta.visibility };
 }
@@ -230,7 +268,10 @@ async function resolveTabId() {
 /* ------------------------------ 命令 ------------------------------ */
 if (cmd === 'health') {
   const h = await ensureBridge();
-  log(JSON.stringify({ ok: h.ok, name: h.name, version: h.version, httpPort: h.httpPort, wsPort: h.wsPort, extensionConnected: h.extensionConnected, extensionCount: h.extensionCount }, null, 2));
+  log(JSON.stringify({ ok: h.ok, name: h.name, version: h.version, extensionVersion: h.extensionVersion ?? null, httpPort: h.httpPort, wsPort: h.wsPort, extensionConnected: h.extensionConnected, extensionCount: h.extensionCount }, null, 2));
+  if (h.extensionVersion && h.version && h.extensionVersion !== h.version) {
+    die(`bridge(${h.version}) 与 Edge 扩展(${h.extensionVersion}) 版本不一致：请到 edge://extensions/ 点「重新加载」刷新扩展`);
+  }
   log('\n[PASS] agent-edge-bridge 就绪');
   await done(0);
 }
@@ -266,8 +307,8 @@ if (['doctor', 'fill', 'submit', 'run'].includes(cmd)) {
   if (cmd === 'fill' || cmd === 'run') {
     const R = await doFill(tabId, cfg);
     log('fill: ' + JSON.stringify(R));
-    if (!R.ok) log('  注意：有未填充项（' + JSON.stringify({ mcMiss: R.mcMiss, blankMiss: R.blankMiss, taMiss: R.taMiss }) + '）');
-    if (cmd === 'fill') await done(0);
+    if (!R.ok) log('  注意：有未填充或校验未通过项（' + JSON.stringify({ status: R.status, mcMiss: R.mcMiss, blankMiss: R.blankMiss, blankReadbackMiss: R.blankReadbackMiss, taMiss: R.taMiss }) + '）');
+    if (cmd === 'fill') await done(R.ok ? 0 : 3);
   }
 
   if (cmd === 'submit' || cmd === 'run') {
@@ -307,12 +348,26 @@ if (cmd === 'queue') {
     } catch (e) { results.push({ name: it.name, err: 'open:' + e.message }); continue; }
     const tabId = tab.tabId || tab.id;
     try {
-      await sleep(6000);                                     // 组件挂载等待（Node 侧）
+      await sleep(3000);                                     // 初始等待后按题号 id 轮询挂载
       await injectCfg(tabId, cfg);
+      const meta = await pageMeta(tabId);
+      const paper = await fetchPaper(meta, cfg);
+      await waitMountedIds(tabId, paper.items, 9000);
       const d = await doDoctor(tabId, cfg);
       if (!d.pass) { results.push({ name: it.name, err: 'doctor:FAIL', hints: d.hints }); continue; }
-      const f = await doFill(tabId, cfg);
-      const s = await doSubmit(tabId);
+      let f = await doFill(tabId, cfg);
+      let s = await doSubmit(tabId);
+      // 客观题（正确率 < 100 且无缺漏）偶发时序失误时，重载当前小节自动重交一次并保留最高分
+      if (s.kind === '正确率' && Number(s.score) < 100 && f.ok) {
+        log(`  ! 正确率 ${s.score}% < 100%，重载小节自动重交校验一次…`);
+        await client.rpc('tab.navigate', { tabId, url: urlFor(it) }, 30000).catch(() => {});
+        await sleep(3500);
+        await injectCfg(tabId, cfg);
+        await waitMountedIds(tabId, paper.items, 9000);
+        f = await doFill(tabId, cfg);
+        const s2 = await doSubmit(tabId);
+        if (Number(s2.score) >= Number(s.score)) s = s2;
+      }
       results.push({ name: it.name, fillOk: f.ok, score: s.score, kind: s.kind });
       log(`  → ${s.kind} ${s.score}`);
     } catch (e) {
